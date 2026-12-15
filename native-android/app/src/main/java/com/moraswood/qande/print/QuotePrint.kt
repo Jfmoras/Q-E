@@ -71,7 +71,7 @@ class QuoteSheet(private val context: Context, private val state0: WorkspaceStat
     private val pageW = 595; private val pageH = 842
     private val left = (pageW - mm(190f)) / 2f
     private val contentW = mm(190f)
-    private val top = mm(9f); private val bottom = pageH - mm(9f)
+    private val top = mm(10f); private val bottom = pageH - mm(19f)
 
     private val ink = Color.parseColor("#1c1917")
     private val brown = Color.parseColor("#6a4029")
@@ -88,7 +88,7 @@ class QuoteSheet(private val context: Context, private val state0: WorkspaceStat
         textSize = size; typeface = if (bold) sansBold else sans; this.color = color
     }
 
-    private fun layout(text: String, paint: TextPaint, width: Float, align: Layout.Alignment = Layout.Alignment.ALIGN_NORMAL, spacing: Float = 1f) =
+    private fun layout(text: CharSequence, paint: TextPaint, width: Float, align: Layout.Alignment = Layout.Alignment.ALIGN_NORMAL, spacing: Float = 1f) =
         StaticLayout.Builder.obtain(text, 0, text.length, paint, maxOf(1, width.toInt())).setAlignment(align)
             .setLineSpacing(0f, spacing).setIncludePad(false).build()
 
@@ -98,11 +98,15 @@ class QuoteSheet(private val context: Context, private val state0: WorkspaceStat
     private fun stroke(color: Int, w: Float) = Paint(Paint.ANTI_ALIAS_FLAG).apply { this.color = color; style = Paint.Style.STROKE; strokeWidth = w }
 
     private fun newPage() {
-        page?.let { doc.finishPage(it) }
+        page?.let { footer(); doc.finishPage(it) }
         pageNo++
         page = doc.startPage(PdfDocument.PageInfo.Builder(pageW, pageH, pageNo).create())
         canvas = page!!.canvas
         y = top
+        if (pageNo > 1) {
+            draw(layout("MORAS WOOD INDUSTRIES  |  QUOTATION", tp(9f, true, brown), contentW), left, y)
+            y += mm(7f)
+        }
     }
 
     /** CSS `break-inside:avoid`: start a new page when [h] does not fit (unless already at the top). */
@@ -132,7 +136,10 @@ class QuoteSheet(private val context: Context, private val state0: WorkspaceStat
         // Feature D: the active option is the official quotation; others only as an opt-in comparison appendix.
         val order = com.moraswood.qande.logic.QeSpecies.printOrder(state, state.printComparison == true)
         order.forEachIndexed { k, (oi, opt) ->
-            if (k == 1) appendixHeading()
+            if (k > 0) {
+                newPage()
+                if (k == 1) appendixHeading()
+            }
             option(oi, opt, state.quoteOptions.size)
         }
         notes(state.quote.notes.filter { it.isNotBlank() })
@@ -154,8 +161,8 @@ class QuoteSheet(private val context: Context, private val state0: WorkspaceStat
         }
         val gap = mm(4f)
         val brandX = left + mm(30f) + gap
-        val name = layout("MORAS WOOD INDUSTRIES", tp(15f, true), contentW)
-        val tag = layout("SAWMILL | CUSTOM FURNITURE | WOODWORKS", tp(7.4f, true), contentW)
+        val name = layout("MORAS WOOD INDUSTRIES", tp(14f, true), contentW - mm(34f) - mm(73f) - mm(2f))
+        val tag = layout("SAWMILL | CUSTOM FURNITURE | WOODWORKS", tp(7.2f, true), contentW - mm(34f) - mm(73f) - mm(2f))
         val brandH = name.height + mm(2f) + tag.height
         val by = y + (h - brandH) / 2
         draw(name, brandX, by); draw(tag, brandX, by + name.height + mm(2f))
@@ -187,18 +194,18 @@ class QuoteSheet(private val context: Context, private val state0: WorkspaceStat
         val label = layout("CUSTOMER DETAILS", tp(8f, true), mm(46f))
         val colW = contentW - padX * 2 - mm(46f)
         val nameL = layout(collapse(state.customer.name.ifEmpty { "-" }), tp(9.5f, true), colW)
-        val locL = layout(collapse(state.customer.location.ifEmpty { "-" }), tp(9.5f), colW)
-        val inner = nameL.height + locL.height
+        val locL = state.customer.location.takeIf { it.isNotBlank() && it.trim() != "-" }?.let { layout(collapse(it), tp(9.5f), colW) }
+        val inner = nameL.height + (locL?.height ?: 0)
         val h = maxOf(mm(12f), inner + padY * 2)
         canvas.drawRect(left, y, left + contentW, y + h, fill(Color.parseColor("#f4f0eb")))
         canvas.drawRect(left, y, left + contentW, y + h, stroke(Color.parseColor("#ded5cb"), mm(0.25f)))
         draw(label, left + padX, y + (h - label.height) / 2)
         val cy = y + (h - inner) / 2
-        draw(nameL, left + padX + mm(46f), cy); draw(locL, left + padX + mm(46f), cy + nameL.height)
+        draw(nameL, left + padX + mm(46f), cy); locL?.let { draw(it, left + padX + mm(46f), cy + nameL.height) }
         y += h
     }
 
-    private val colW = floatArrayOf(14f, 90f, 21f, 31f, 34f)
+    private val colW = floatArrayOf(12f, 100f, 19f, 29f, 30f)
 
     private fun tableHeader() {
         val p = tp(8f, true, Color.WHITE)
@@ -250,6 +257,7 @@ class QuoteSheet(private val context: Context, private val state0: WorkspaceStat
         tableHeader()
         val padX = mm(2f); val padY = mm(2.6f)
         val cell = tp(9f); val bold = tp(9f, true)
+        val totalsReserve = mm(if (t.discount > 0) 28f else 23f)
         // Feature J: optional category headings (Furniture first); numbering runs on across categories.
         var n = 0
         com.moraswood.qande.logic.QeCategories.printOrder(opt.items, { it.category }, state0.quoteGroupByCategory == true).forEach { (heading, lines) ->
@@ -264,15 +272,19 @@ class QuoteSheet(private val context: Context, private val state0: WorkspaceStat
           }
           lines.forEach { (_, x) ->
             val i = n++
+            val description = preLine(x.description.ifEmpty { "-" }) + (x.species?.takeIf { it.isNotBlank() && it != opt.species }?.let { "\nSpecies: $it" } ?: "") + (if (state0.printArea == true) x.area?.takeIf { it.isNotBlank() }?.let { "\nArea: $it sq.ft" } ?: "" else "")
+            val styled = android.text.SpannableString(description).apply {
+                setSpan(android.text.style.StyleSpan(Typeface.BOLD), 0, description.indexOf('\n').let { if (it < 0) description.length else it }, android.text.Spanned.SPAN_EXCLUSIVE_EXCLUSIVE)
+            }
             val texts = listOf(
                 layout("${i + 1}", cell, mm(colW[0]) - padX * 2, Layout.Alignment.ALIGN_CENTER),
-                layout(preLine(x.description.ifEmpty { "-" }) + (x.species?.takeIf { it.isNotBlank() && it != opt.species }?.let { "\nSpecies: $it" } ?: "") + (if (state0.printArea == true) x.area?.takeIf { it.isNotBlank() }?.let { "\nArea: $it sq.ft" } ?: "" else ""), bold, mm(colW[1]) - padX * 2),
+                layout(styled, cell, mm(colW[1]) - padX * 2),
                 layout(collapse(QeQuote.unitsText(x)), cell, mm(colW[2]) - padX * 2, Layout.Alignment.ALIGN_OPPOSITE),
                 layout(QeFormat.rs(num(x.unitPrice)), cell, mm(colW[3]) - padX * 2, Layout.Alignment.ALIGN_OPPOSITE),
                 layout(QeFormat.rs(num(x.qty) * num(x.unitPrice)), cell, mm(colW[4]) - padX * 2, Layout.Alignment.ALIGN_OPPOSITE),
             )
             val h = texts.maxOf { it.height } + padY * 2
-            if (ensure(h)) tableHeader() // tr break-inside:avoid; the header repeats like a printed <thead>
+            if (ensure(h + if (n == opt.items.size) totalsReserve else 0f)) tableHeader() // keep the final row with its totals
             var cx = left
             texts.forEachIndexed { c, l ->
                 val w = mm(colW[c])
@@ -308,7 +320,7 @@ class QuoteSheet(private val context: Context, private val state0: WorkspaceStat
         draw(layout("GRAND TOTAL", grandP, mm(40f)), gx + mm(2f), y + mm(1.2f))
         draw(layout(QeFormat.rs(t.grand), grandP, mm(80f), Layout.Alignment.ALIGN_OPPOSITE), left + contentW - mm(2f) - mm(80f), y + mm(1.2f))
         y += grandH
-        y += mm(28f * 0.75f * 25.4f / 72f) // .print-option margin-bottom 28px
+        y += mm(4f) // .print-option margin-bottom 28px
     }
 
     /** `.print-images`: one image up to 165×82 mm, otherwise a 2-column grid with max height 62 mm. */
@@ -317,9 +329,9 @@ class QuoteSheet(private val context: Context, private val state0: WorkspaceStat
         y += mm(5f)
         if (imgs.size == 1) {
             val b = imgs[0]
-            val s = minOf(mm(165f) / b.width, mm(82f) / b.height, cssPx)
+            val s = minOf(mm(165f) / b.width, mm(68f) / b.height, cssPx)
             val w = b.width * s; val h = b.height * s
-            val blockH = maxOf(mm(82f), h)
+            val blockH = h
             ensure(blockH)
             val x = left + (contentW - w) / 2; val iy = y + (blockH - h) / 2
             canvas.drawBitmap(b, null, RectF(x, iy, x + w, iy + h), Paint(Paint.FILTER_BITMAP_FLAG))
@@ -348,14 +360,20 @@ class QuoteSheet(private val context: Context, private val state0: WorkspaceStat
         val p = tp(8.2f); val title = tp(8.2f, true)
         val pad = mm(2f)
         val tl = layout("NOTES", title, contentW - pad * 2)
-        val body = layout(notes.mapIndexed { i, x -> "${i + 1}. ${collapse(x)}" }.joinToString("\n"), p, contentW - pad * 2, spacing = 1.18f)
-        val h = maxOf(mm(17f), pad * 2 + tl.height + mm(1f) + body.height)
         y += mm(2f)
-        ensure(h)
-        canvas.drawRect(left, y, left + contentW, y + h, stroke(Color.parseColor("#ddd3ca"), mm(0.25f)))
-        draw(tl, left + pad, y + pad)
-        draw(body, left + pad, y + pad + tl.height + mm(1f))
-        y += h
+        notes.forEachIndexed { i, note ->
+            val number = layout("${i + 1}.", p, mm(8f))
+            val body = layout(collapse(note), p, contentW - pad * 2 - mm(8f), spacing = 1.12f)
+            val h = maxOf(number.height, body.height) + mm(1.5f)
+            val changed = ensure(h + tl.height + pad * 2)
+            if (i == 0 || changed) {
+                draw(tl, left + pad, y + pad)
+                y += tl.height + pad + mm(1f)
+            }
+            draw(number, left + pad, y)
+            draw(body, left + pad + mm(8f), y)
+            y += h
+        }
     }
 
     /** Feature Q: right-aligned client signature (image, rule, "Client signature", signer · date); kept on one page. */
@@ -387,10 +405,10 @@ class QuoteSheet(private val context: Context, private val state0: WorkspaceStat
         // V10.1 text when unsigned; a signed copy must not claim "no signature required" (Feature Q assumption).
         val r = layout(if (sigBitmap != null) "Signed by client." else "Digital copy - no signature required.", tp(8f), contentW / 2, Layout.Alignment.ALIGN_OPPOSITE)
         val h = maxOf(s.height, r.height).toFloat()
-        y += mm(4.5f)
-        ensure(h)
-        draw(s, left, y + h - s.height)
-        draw(r, left + contentW / 2, y + h - r.height)
-        y += h
+        val fy = pageH - mm(12f)
+        canvas.drawLine(left, fy - mm(2f), left + contentW, fy - mm(2f), stroke(Color.parseColor("#ddd3ca"), 0.5f))
+        draw(s, left, fy)
+        draw(r, left + contentW / 2, fy)
+        draw(layout("Page $pageNo", tp(7f), contentW, Layout.Alignment.ALIGN_CENTER), left, fy + h + mm(1f))
     }
 }
